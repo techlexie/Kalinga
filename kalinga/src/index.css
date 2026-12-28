@@ -1,0 +1,18 @@
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@600;800&family=Figtree:wght@400;600&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --color-ocean: #118AB2;
+  --color-mint: #06D6A0;
+  --color-leaf: #C7F9CC;
+  --color-mist: #F1FAEE;
+  --color-sun: #FFD166;
+  --color-ink: #0B3442;
+  --font-display: 'Fredoka', sans-serif;
+  --font-sans: 'Figtree', system-ui, sans-serif;
+}
+
+body {
+  background: var(--color-mist);
+  color: var(--color-ink);
+}
