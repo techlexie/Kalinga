@@ -1,19 +1,23 @@
 import { useState } from 'react'
+import { Check, ClipboardList, Pill } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { supabase } from '../supabaseClient'
+import { ask } from './Confirm'
 
-export const card = 'block w-full rounded-2xl bg-white p-4'
+export const card = 'block w-full rounded-2xl bg-white p-4 shadow-sm'
 export const button = 'cursor-pointer rounded-full px-4 py-2 font-semibold disabled:opacity-40'
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })
 const clock = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila' })
 const when = (t) => new Date(t).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
 const time = (t) => (t ? new Date(`2000-01-01T${t}`).toLocaleTimeString('en-PH', { timeStyle: 'short' }) : 'Any time')
+const taskFields = [['kind', 'Type', ['medicine', 'task', 'warning']], ['title', 'Name'], ['due_time', 'Time (leave blank for warning signs)', 'time', true], ['details', 'Instructions', 'text', true]]
+const checkupFields = [['date', 'Date', 'date'], ['place', 'Place'], ['bring', 'Things to bring', 'text', true]]
 const daily = (tasks) =>
   tasks.filter((t) => t.kind !== 'warning').sort((a, b) => (a.due_time || '99').localeCompare(b.due_time || '99'))
 
 // fields: [name, label, type, optional]
-export function Form({ fields, label, onSave }) {
+export function Form({ fields, label, onSave, values: initial = {} }) {
   const [busy, setBusy] = useState(false)
 
   async function submit(e) {
@@ -33,11 +37,11 @@ export function Form({ fields, label, onSave }) {
         <label key={name} className="block font-semibold">
           {text}
           {Array.isArray(type) ? (
-            <select name={name} className="mt-1 w-full rounded-xl border-2 border-ink/20 p-2">
+            <select name={name} defaultValue={initial[name] ?? undefined} className="mt-1 w-full rounded-xl border-2 border-ink/20 p-2">
               {type.map((o) => <option key={o}>{o}</option>)}
             </select>
           ) : (
-            <input name={name} type={type} required={!optional} className="mt-1 w-full rounded-xl border-2 border-ink/20 p-2" />
+            <input name={name} type={type} defaultValue={initial[name] ?? ''} required={!optional} className="mt-1 w-full rounded-xl border-2 border-ink/20 p-2" />
           )}
         </label>
       ))}
@@ -53,13 +57,18 @@ export function Today({ data, run, online, user, primary }) {
 
   return (
     <>
-      <p className="font-semibold">{list.filter((t) => logs.some((l) => l.task_id === t.id)).length} of {list.length} done today</p>
+      <h2 className="font-display text-xl font-semibold">Today’s checklist</h2>
       {list.map((t) => {
         const log = logs.find((l) => l.task_id === t.id)
         const late = !log && t.due_time && t.due_time < clock()
         return (
           <div key={t.id} className={`${card} flex items-center justify-between gap-3 ${log ? '!bg-leaf' : late ? '!bg-sun' : ''}`}>
-            <div>
+            <span className={`flex size-11 shrink-0 items-center justify-center rounded-full ${log ? 'bg-mint' : 'bg-mist'}`}>
+              {log ? <Check className="size-6" aria-hidden="true" />
+                : t.kind === 'medicine' ? <Pill className="size-6" aria-hidden="true" />
+                : <ClipboardList className="size-6" aria-hidden="true" />}
+            </span>
+            <div className="min-w-0 flex-1">
               <p className="font-semibold">{t.title}</p>
               {t.details && <p className="text-sm">{t.details}</p>}
               <p className="text-sm">
@@ -68,12 +77,12 @@ export function Today({ data, run, online, user, primary }) {
             </div>
             {!log ? (
               <button disabled={!online} className={`${button} bg-mint`}
-                onClick={() => confirm(`Mark "${t.title}" as done?`) && run(supabase.from('logs').insert({ task_id: t.id }))}>
+                onClick={async () => (await ask(`Mark "${t.title}" as done?`)) && run(supabase.from('logs').insert({ task_id: t.id }))}>
                 Done
               </button>
             ) : (log.user_id === user.id || primary) && (
               <button disabled={!online} className={`${button} border-2 border-ink`}
-                onClick={() => confirm('Undo this entry?') && run(supabase.from('logs').delete().eq('id', log.id))}>
+                onClick={async () => (await ask('Undo this entry?')) && run(supabase.from('logs').delete().eq('id', log.id))}>
                 Undo
               </button>
             )}
@@ -85,23 +94,40 @@ export function Today({ data, run, online, user, primary }) {
 }
 
 export function Plan({ data, circleId, primary, run }) {
+  const [editing, setEditing] = useState('')
+
+  async function save(id, v) {
+    const ok = await run(supabase.from('tasks').update(v).eq('id', id))
+    if (ok) setEditing('')
+    return ok
+  }
+
   return (
     <>
       <p className="text-sm">Copy entries exactly from the discharge paper or prescription. Medicines and tasks repeat daily.</p>
       {['medicine', 'task', 'warning'].map((kind) => (
         <section key={kind} className="space-y-2">
           <h2 className="font-display text-xl font-semibold">{{ medicine: 'Medicines', task: 'Tasks', warning: 'Warning signs' }[kind]}</h2>
-          {data.tasks.filter((t) => t.kind === kind && !t.removed_at).map((t) => (
+          {data.tasks.filter((t) => t.kind === kind && !t.removed_at).map((t) => editing === t.id ? (
+            <div key={t.id} className="space-y-1">
+              <p className="text-sm font-semibold">For a different medicine, remove this one and add a new entry.</p>
+              <Form fields={taskFields} values={t} label="Save changes" onSave={(v) => save(t.id, v)} />
+              <button className="cursor-pointer text-sm underline" onClick={() => setEditing('')}>Cancel</button>
+            </div>
+          ) : (
             <div key={t.id} className={`${card} flex justify-between gap-3`}>
               <div>
                 <p className="font-semibold">{t.title}</p>
                 <p className="text-sm">{kind !== 'warning' && `${time(t.due_time)}. `}{t.details}</p>
               </div>
               {primary && (
-                <button className="cursor-pointer text-sm underline"
-                  onClick={() => confirm(`Remove "${t.title}"?`) && run(supabase.from('tasks').update({ removed_at: new Date().toISOString() }).eq('id', t.id))}>
-                  Remove
-                </button>
+                <div className="flex shrink-0 items-start gap-3">
+                  <button className="cursor-pointer text-sm underline" onClick={() => setEditing(t.id)}>Edit</button>
+                  <button className="cursor-pointer text-sm underline"
+                    onClick={async () => (await ask(`Remove "${t.title}"?`)) && run(supabase.from('tasks').update({ removed_at: new Date().toISOString() }).eq('id', t.id))}>
+                    Remove
+                  </button>
+                </div>
               )}
             </div>
           ))}
@@ -109,24 +135,38 @@ export function Plan({ data, circleId, primary, run }) {
       ))}
       {primary && (
         <Form label="Add to plan" onSave={(v) => run(supabase.from('tasks').insert({ ...v, circle_id: circleId }))}
-          fields={[['kind', 'Type', ['medicine', 'task', 'warning']], ['title', 'Name'], ['due_time', 'Time (leave blank for warning signs)', 'time', true], ['details', 'Instructions', 'text', true]]} />
+          fields={taskFields} />
       )}
     </>
   )
 }
 
 export function Checkups({ data, circleId, primary, run }) {
+  const [editing, setEditing] = useState('')
+
+  async function save(id, v) {
+    const ok = await run(supabase.from('checkups').update(v).eq('id', id))
+    if (ok) setEditing('')
+    return ok
+  }
+
   const list = data.checkups.filter((c) => c.date >= today()).sort((a, b) => a.date.localeCompare(b.date))
   return (
     <>
       {!list.length && <p className={card}>No upcoming check-ups.</p>}
-      {list.map((c, i) => (
+      {list.map((c, i) => editing === c.id ? (
+        <div key={c.id} className="space-y-1">
+          <Form fields={checkupFields} values={c} label="Save changes" onSave={(v) => save(c.id, v)} />
+          <button className="cursor-pointer text-sm underline" onClick={() => setEditing('')}>Cancel</button>
+        </div>
+      ) : (
         <div key={c.id} className={`${card} ${i === 0 ? '!bg-leaf' : ''}`}>
           <p className="font-semibold">{i === 0 && 'Next: '}{c.date}, {c.place}</p>
           {c.bring && <p>Bring: {c.bring}</p>}
+          {primary && <button className="mr-3 cursor-pointer text-sm underline" onClick={() => setEditing(c.id)}>Edit</button>}
           {primary && (
             <button className="cursor-pointer text-sm underline"
-              onClick={() => confirm('Remove this check-up?') && run(supabase.from('checkups').delete().eq('id', c.id))}>
+              onClick={async () => (await ask('Remove this check-up?')) && run(supabase.from('checkups').delete().eq('id', c.id))}>
               Remove
             </button>
           )}
@@ -134,7 +174,7 @@ export function Checkups({ data, circleId, primary, run }) {
       ))}
       {primary && (
         <Form label="Save check-up" onSave={(v) => run(supabase.from('checkups').insert({ ...v, circle_id: circleId }))}
-          fields={[['date', 'Date', 'date'], ['place', 'Place'], ['bring', 'Things to bring', 'text', true]]} />
+          fields={checkupFields} />
       )}
     </>
   )
@@ -192,7 +232,7 @@ export function Family({ data, circleId, user, primary, run }) {
           <p><b>{m.name}</b><br />{m.role === 'primary' ? 'Primary caregiver' : 'Family member'}</p>
           {primary && m.user_id !== user.id && (
             <button className="cursor-pointer text-sm underline"
-              onClick={() => confirm(`Remove ${m.name}?`) && run(supabase.from('members').delete().match({ circle_id: circleId, user_id: m.user_id }))}>
+              onClick={async () => (await ask(`Remove ${m.name}?`)) && run(supabase.from('members').delete().match({ circle_id: circleId, user_id: m.user_id }))}>
               Remove
             </button>
           )}
